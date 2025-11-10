@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>指図ピッキング（試験版）</title>
+  <style>
+    :root{
+      --bg:#0b0f14; --card:#111823; --muted:#8aa0b4; --text:#eaf2f9; --accent:#4cc9f0; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+      --border:#1f2a37; --chip:#0f2233; --chip-on:#123247;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(180deg,#0b0f14,#091019);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Hiragino Kaku Gothic ProN","BIZ UDPGothic","Meiryo",sans-serif;}
+    header{position:sticky;top:0;background:#0b0f14cc;backdrop-filter:saturate(140%) blur(8px);border-bottom:1px solid var(--border);z-index:10}
+    .wrap{max-width:980px;margin:0 auto;padding:16px}
+    h1{margin:8px 0 0;font-size:20px;letter-spacing:.02em}
+    .sub{color:var(--muted);font-size:12px;margin-top:4px}
+
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    .row{display:grid;gap:12px}
+    @media(min-width:860px){.row{grid-template-columns:1.2fr .8fr}}
+
+    select, button, input[type="text"]{background:#0f1722;border:1px solid var(--border);color:var(--text);padding:10px 12px;border-radius:12px;font-size:15px}
+    button{cursor:pointer;transition:.15s transform,.15s background,.15s border-color}
+    button:hover{transform:translateY(-1px)}
+    button:active{transform:translateY(0)}
+    .btn{background:var(--chip);border-color:#274059}
+    .btn-primary{background:var(--accent);color:#041018;border-color:#7dd3fc;font-weight:700}
+    .btn-ghost{background:#0f172200}
+    .btn-ok{background:var(--ok);color:#02140b;border-color:#16a34a}
+    .btn-warn{background:var(--warn);color:#140b02;border-color:#d97706}
+
+    .list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+    .item{display:flex;align-items:center;gap:10px;background:#0c1420;border:1px dashed #233142;border-radius:12px;padding:10px 12px}
+    .item[data-done="true"]{border-style:solid;background:#0e1d17;border-color:#1f573a}
+    .qty{color:var(--muted);font-size:12px}
+    .pill{margin-left:auto;font-size:12px;padding:6px 10px;border-radius:999px;background:#112233;border:1px solid #234;border-color:#234;color:#cfe7ff}
+    .ok{background:#0d2718;border-color:#1f573a;color:#c8f7db}
+
+    .hint{font-size:12px;color:var(--muted)}
+    .progress{height:10px;background:#0b1320;border:1px solid var(--border);border-radius:999px;overflow:hidden}
+    .bar{height:100%;width:0;background:linear-gradient(90deg,#22c55e,#4cc9f0)}
+
+    .scan{display:grid;gap:12px}
+    video{width:100%;border-radius:12px;border:1px solid var(--border);background:#000}
+    .kbd{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;background:#0d1722;border:1px solid #223143;color:#d7e6f7;border-radius:8px;padding:2px 6px}
+
+    .footer{margin-top:24px;display:flex;gap:8px;flex-wrap:wrap}
+    .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0e1b29;border:1px solid #274059;padding:10px 14px;border-radius:12px;color:#cfe7ff;box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .2s}
+    .toast.show{opacity:1}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>指図ピッキング（試験版・ローカル動作／DB不要）</h1>
+      <div class="sub">手順：指図選択 → 資材に対してQR読込（何でも可）→ 全件完了で次指図へ</div>
+    </div>
+  </header>
+
+  <main class="wrap" id="app">
+    <!-- 指図選択カード -->
+    <section class="card" id="orderCard">
+      <h2 style="margin:4px 0 8px;font-size:18px">1. 指図を選択</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <select id="orderSelect" aria-label="指図選択"></select>
+        <button class="btn btn-primary" id="selectOrderBtn">選択する</button>
+        <button class="btn btn-ghost" id="resetBtn" title="状態初期化">状態リセット</button>
+      </div>
+      <div class="hint" style="margin-top:6px">試験用データを内蔵。選択後に右のスキャナ領域でQR読込できます。</div>
+    </section>
+
+    <div class="row" style="margin-top:14px">
+      <!-- 資材リスト -->
+      <section class="card">
+        <h2 style="margin:4px 0 8px;font-size:18px">2. ピッキング対象資材</h2>
+        <div id="orderInfo" class="hint">未選択</div>
+        <div class="list" id="itemList"></div>
+        <div style="margin-top:12px">
+          <div class="progress"><div class="bar" id="progBar"></div></div>
+          <div class="hint" id="progText" style="margin-top:6px">0 / 0 完了</div>
+        </div>
+        <div class="footer">
+          <button class="btn btn-ok" id="finishBtn" disabled>全件完了として確定</button>
+          <button class="btn btn-warn" id="skipItemBtn" disabled>選択資材をスキップ（試験）</button>
+        </div>
+      </section>
+
+      <!-- スキャナ領域 -->
+      <section class="card scan">
+        <h2 style="margin:4px 0 8px;font-size:18px">3. QR読込（試験：何でもOK判定）</h2>
+        <div class="hint">カメラは <span class="kbd">HTTPS or localhost</span> などの安全なコンテキストでのみ動作します。スマホで <span class="kbd">file://</span> 直開きだと失敗します（回避策は下記）。</div>
+        <video id="video" playsinline muted></video>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="startScanBtn">カメラ開始</button>
+          <button class="btn" id="stopScanBtn" disabled>停止</button>
+          <button class="btn" id="scanOnceBtn" disabled>1回だけスキャン</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="text" id="manualCode" placeholder="手入力で擬似スキャン（何でもOK）" />
+          <button class="btn" id="manualOkBtn">擬似スキャン</button>
+        </div>
+        <div class="hint" style="margin-top:6px">カメラが使えない場合は、下の「写真からスキャン」を使うと撮影画像から検出できます（未対応端末は“読めた体”でOK）。</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="file" id="fileInput" accept="image/*" capture="environment" />
+          <button class="btn" id="fromPhotoBtn">写真からスキャン</button>
+        </div>
+        <div class="hint" id="scanStatus">準備中…</div>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // =============================
+    // 試験用データ（DBなし）
+    // =============================
+    const ORDERS = [
+      { id: 'SO-001', customer:'明石スポーツ', due:'2025-09-20', items:[
+        { id:'MAT-1001', name:'洗濯ネーム 25mm', qty: 120 },
+        { id:'MAT-2007', name:'ブランドタグ 黒', qty: 60 },
+        { id:'MAT-3012', name:'外袋 100×200', qty: 120 },
+      ]},
+      { id: 'SO-002', customer:'トンボ', due:'2025-09-22', items:[
+        { id:'MAT-1111', name:'品質表示 30mm', qty: 80 },
+        { id:'MAT-2222', name:'JANラベル', qty: 80 },
+      ]},
+      { id: 'SO-003', customer:'菅公', due:'2025-09-25', items:[
+        { id:'MAT-3333', name:'両面テープ 12mm', qty: 50 },
+        { id:'MAT-4444', name:'外装ラベル', qty: 50 },
+        { id:'MAT-5555', name:'止めピン', qty: 50 },
+      ]},
+    ];
+
+    // ランタイム状態
+    let state = {
+      orderIndex: -1,
+      items: [], // {id,name,qty,done:boolean}
+      selectedItemIndex: -1,
+      stream: null,
+      detector: null,
+      scanning: false,
+    };
+
+    // 要素参照
+    const els = {
+      orderSelect: document.getElementById('orderSelect'),
+      selectOrderBtn: document.getElementById('selectOrderBtn'),
+      resetBtn: document.getElementById('resetBtn'),
+      orderInfo: document.getElementById('orderInfo'),
+      itemList: document.getElementById('itemList'),
+      progBar: document.getElementById('progBar'),
+      progText: document.getElementById('progText'),
+      finishBtn: document.getElementById('finishBtn'),
+      skipItemBtn: document.getElementById('skipItemBtn'),
+      video: document.getElementById('video'),
+      startScanBtn: document.getElementById('startScanBtn'),
+      stopScanBtn: document.getElementById('stopScanBtn'),
+      scanOnceBtn: document.getElementById('scanOnceBtn'),
+      manualCode: document.getElementById('manualCode'),
+      manualOkBtn: document.getElementById('manualOkBtn'),
+      fileInput: document.getElementById('fileInput'),
+      fromPhotoBtn: document.getElementById('fromPhotoBtn'),
+      scanStatus: document.getElementById('scanStatus'),
+      toast: document.getElementById('toast'),
+      orderCard: document.getElementById('orderCard'),
+    };
+
+    // 初期化
+    function init(){
+      // 指図セレクトを充填
+      els.orderSelect.innerHTML = ORDERS.map((o,i)=>`<option value="${i}">${o.id}｜${o.customer}｜納期:${o.due}</option>`).join('');
+      els.orderSelect.selectedIndex = 0;
+      // イベント
+      els.selectOrderBtn.onclick = selectOrder;
+      els.resetBtn.onclick = resetAll;
+      els.finishBtn.onclick = finalizeOrder;
+      els.skipItemBtn.onclick = skipSelectedItem;
+      els.startScanBtn.onclick = startCamera;
+      els.stopScanBtn.onclick = stopCamera;
+      els.scanOnceBtn.onclick = () => scanOnce(true);
+      els.manualOkBtn.onclick = () => {
+        const code = els.manualCode.value.trim();
+        if(!code){ toast('値が空です'); return; }
+        handleScanResult(code);
+        els.manualCode.value='';
+      };
+      els.fromPhotoBtn.onclick = scanFromPhoto;
+
+      // BarcodeDetector対応状況
+      if('BarcodeDetector' in window){
+        try{
+          state.detector = new window.BarcodeDetector({formats:['qr_code','code_128','code_39','ean_13','ean_8']});
+          els.scanStatus.textContent = 'スキャナ準備OK（BarcodeDetector対応）';
+          els.scanOnceBtn.disabled = false; // 静止画1回スキャンも可能（カメラ起動時のみ動作）
+        }catch(e){
+          console.warn(e);
+          els.scanStatus.textContent = 'BarcodeDetector初期化に失敗。手入力をご利用ください。';
+        }
+      }else{
+        els.scanStatus.innerHTML = 'このブラウザは <span class="kbd">BarcodeDetector</span> 非対応。<br>→ カメラが使えない場合は「擬似スキャン」をご利用ください。';
+      }
+
+      // 初回は最初の指図を読み込み（試験を早く回せるように）
+      selectOrder();
+    }
+
+    function selectOrder(){
+      state.orderIndex = parseInt(els.orderSelect.value,10);
+      const o = ORDERS[state.orderIndex];
+      state.items = o.items.map(it=>({...it, done:false}));
+      state.selectedItemIndex = 0; // 先頭を選択
+      renderOrder();
+      toast(`${o.id} を読み込みました`);
+      els.finishBtn.disabled = true;
+      els.skipItemBtn.disabled = false;
+    }
+
+    function renderOrder(){
+      const o = ORDERS[state.orderIndex];
+      els.orderInfo.textContent = `指図: ${o.id}（客先: ${o.customer} / 納期: ${o.due}）`;
+      // リスト
+      els.itemList.innerHTML = state.items.map((it,idx)=>{
+        const done = it.done ? 'true' : 'false';
+        const selected = idx === state.selectedItemIndex;
+        return `
+          <label class="item" data-done="${done}">
+            <input type="radio" name="selItem" ${selected?'checked':''} data-idx="${idx}"/>
+            <div>
+              <div style="font-weight:600">${it.name}</div>
+              <div class="qty">ID: ${it.id}｜数量: ${it.qty}</div>
+            </div>
+            <span class="pill ${it.done?'ok':''}">${it.done?'処理済み':'未処理'}</span>
+          </label>`;
+      }).join('');
+      els.itemList.querySelectorAll('input[type=radio]').forEach(r=>{
+        r.addEventListener('change', ev=>{
+          state.selectedItemIndex = parseInt(ev.target.dataset.idx,10);
+        });
+      });
+      updateProgress();
+    }
+
+    function updateProgress(){
+      const total = state.items.length;
+      const done = state.items.filter(x=>x.done).length;
+      const pct = total? Math.round(done/total*100) : 0;
+      els.progBar.style.width = pct+'%';
+      els.progText.textContent = `${done} / ${total} 完了（${pct}%）`;
+      els.finishBtn.disabled = !(total>0 && done===total);
+    }
+
+    function handleScanResult(raw){
+      // 要件：何かのQR/バーコードが読めていればOK → 選択中の資材を処理済みに
+      const idx = state.selectedItemIndex;
+      if(idx<0){ toast('資材が選択されていません'); return; }
+      if(state.items[idx].done){ toast('すでに処理済みの資材です'); return; }
+      state.items[idx].done = true;
+      renderOrder();
+      toast(`読取OK：選択中の「${state.items[idx].name}」を処理済みにしました`);
+      // 次の未処理に自動フォーカス
+      const next = state.items.findIndex(x=>!x.done);
+      state.selectedItemIndex = next;
+      renderOrder();
+      // すべて完了なら案内
+      const allDone = state.items.every(x=>x.done);
+      if(allDone){ toast('全件完了！「全件完了として確定」を押して次へ'); }
+    }
+
+    function finalizeOrder(){
+      const o = ORDERS[state.orderIndex];
+      if(!state.items.every(x=>x.done)){
+        toast('未処理の資材があります');
+        return;
+      }
+      toast(`${o.id} は全件完了です。次の指図へ進みます。`);
+      // 次の指図へ（ループ）
+      const nextIdx = (state.orderIndex + 1) % ORDERS.length;
+      els.orderSelect.selectedIndex = nextIdx;
+      selectOrder();
+      // 画面先頭へ軽くスクロール
+      window.scrollTo({top:0,behavior:'smooth'});
+    }
+
+    function skipSelectedItem(){
+      const idx = state.selectedItemIndex;
+      if(idx<0){ toast('資材が選択されていません'); return; }
+      // 試験用：未処理なら処理済みにトグル
+      state.items[idx].done = !state.items[idx].done;
+      renderOrder();
+      toast(`「${state.items[idx].name}」を ${state.items[idx].done?'処理済み':'未処理'} に変更`);
+    }
+
+    function toast(msg){
+      els.toast.textContent = msg;
+      els.toast.classList.add('show');
+      clearTimeout(els.toast._t);
+      els.toast._t = setTimeout(()=>els.toast.classList.remove('show'), 2000);
+    }
+
+    // =============== カメラ/スキャン ===============
+    async function startCamera(){
+      try{
+        // セキュアコンテキストでないと失敗（file:// や http 直リンクなど）
+        if(!window.isSecureContext && !/^http:\/\/localhost/.test(location.href)){
+          els.scanStatus.innerHTML = '非セキュア環境のためカメラ不可。<br>回避: <span class="kbd">http://localhost</span> でローカルサーバ起動、または <span class="kbd">https</span> で配信してください。';
+          toast('カメラはセキュア環境が必要です');
+          return;
+        }
+        if(state.stream){ toast('カメラは起動中'); return; }
+        const constraints = { video: { facingMode: { ideal: 'environment' } } };
+        state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+        els.video.srcObject = state.stream;
+        await els.video.play();
+        state.scanning = true;
+        els.startScanBtn.disabled = true;
+        els.stopScanBtn.disabled = false;
+        els.scanOnceBtn.disabled = !(state.detector);
+        els.scanStatus.textContent = 'カメラ起動中…';
+        if(state.detector){ loopScan(); }
+      }catch(err){
+        console.error(err);
+        els.scanStatus.textContent = 'カメラを起動できませんでした。写真からスキャン or 擬似スキャンをご利用ください。';
+        toast('カメラ起動に失敗');
+      }
+    }
+        state.stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+        els.video.srcObject = state.stream;
+        await els.video.play();
+        state.scanning = true;
+        els.startScanBtn.disabled = true;
+        els.stopScanBtn.disabled = false;
+        els.scanOnceBtn.disabled = !(state.detector);
+        els.scanStatus.textContent = 'カメラ起動中…';
+        if(state.detector){ loopScan(); }
+      }catch(err){
+        console.error(err);
+        els.scanStatus.textContent = 'カメラを起動できませんでした。手入力で代替できます。';
+        toast('カメラ起動に失敗');
+      }
+    }
+
+    async function stopCamera(){
+      state.scanning = false;
+      if(state.stream){
+        state.stream.getTracks().forEach(t=>t.stop());
+        state.stream = null;
+      }
+      els.video.srcObject = null;
+      els.startScanBtn.disabled = false;
+      els.stopScanBtn.disabled = true;
+      els.scanOnceBtn.disabled = true;
+      els.scanStatus.textContent = '停止中';
+    }
+
+    async function loopScan(){
+      if(!state.scanning || !state.detector) return;
+      try{
+        const codes = await state.detector.detect(els.video);
+        if(codes && codes.length){
+          const code = codes[0].rawValue || '(no value)';
+          handleScanResult(code);
+          // 連続誤爆防止のため少し待機
+          await wait(700);
+        } else {
+          await wait(120);
+        }
+      }catch(err){
+        console.warn('detect error', err);
+        await wait(400);
+      }
+      requestAnimationFrame(loopScan);
+    }
+
+    async function scanOnce(showToast){
+      if(!state.detector || !state.stream){ if(showToast) toast('カメラ起動後に実行してください'); return; }
+      try{
+        const codes = await state.detector.detect(els.video);
+        if(codes && codes.length){
+          handleScanResult(codes[0].rawValue||'(no value)');
+        } else if(showToast){
+          toast('コードを検出できませんでした');
+        }
+      }catch(e){ if(showToast) toast('検出エラー'); }
+    }
+
+    const wait = (ms)=>new Promise(r=>setTimeout(r,ms));
+
+    async function scanFromPhoto(){
+      const f = els.fileInput.files && els.fileInput.files[0];
+      if(!f){ toast('写真を選択してください'); return; }
+      // Detectorが使える場合は画像から読み取り、使えない場合は「読めた体」でOK
+      if(state.detector){
+        try{
+          const url = URL.createObjectURL(f);
+          const img = new Image();
+          await new Promise((res,rej)=>{ img.onload=res; img.onerror=rej; img.src=url; });
+          const codes = await state.detector.detect(img);
+          URL.revokeObjectURL(url);
+          if(codes && codes.length){
+            handleScanResult(codes[0].rawValue || '(no value)');
+            toast('画像から検出しました');
+          } else {
+            handleScanResult('[image-ok]');
+            toast('画像からは検出できませんでしたがOK扱いにしました');
+          }
+        }catch(e){
+          console.warn(e);
+          handleScanResult('[image-ok]');
+          toast('検出エラー。OK扱いにしました');
+        }
+      }else{
+        handleScanResult('[image-ok]');
+        toast('非対応端末：画像選択をOK扱いにしました');
+      }
+      els.fileInput.value = '';
+    }
+
+    function resetAll(){
+      stopCamera();
+      state = { orderIndex:-1, items:[], selectedItemIndex:-1, stream:null, detector:state.detector, scanning:false };
+      els.itemList.innerHTML='';
+      els.orderInfo.textContent='未選択';
+      els.progBar.style.width='0%';
+      els.progText.textContent='0 / 0 完了';
+      els.finishBtn.disabled = true;
+      els.skipItemBtn.disabled = true;
+      els.orderSelect.selectedIndex = 0;
+      toast('状態を初期化しました');
+    }
+
+    // 起動
+    init();
+  </script>
+</body>
+</html>
